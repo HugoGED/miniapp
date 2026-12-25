@@ -22,6 +22,13 @@ python -m alt_data.query data/retail.duckdb summary
 python -m alt_data.query data/retail.duckdb events --store store-01
 ```
 
+## Ask Claude about the data
+
+`.mcp.json` registers `retail-db`, a read-only MCP server with two tools:
+`describe_tables` and `run_query`. Load some data first, start Claude Code in
+this folder, and approve the server when asked. The paths in `.mcp.json` are for
+Windows; on macOS or Linux, change the command to `.venv/bin/python`.
+
 ## Checks
 
 ```powershell
