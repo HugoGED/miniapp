@@ -1,0 +1,5 @@
+{"event_id": "evt-001", "event_time": "2026-12-01T09:15:00Z", "store_id": "store-01", "sku": "SKU-1001", "quantity": 2, "price": "19.99", "currency": "USD"}
+{"event_id": "evt-002", "event_time": "2026-12-01T09:42:00Z", "store_id": "store-02", "sku": "SKU-1002", "quantity": 1, "price": "249.50", "currency": "USD"}
+{"event_id": "evt-003", "event_time": "2026-12-01T10:05:00Z", "store_id": "store-01", "sku": "SKU-1003", "quantity": 3, "price": "0.10", "currency": "USD"}
+{"event_id": "evt-002", "event_time": "2026-12-01T09:42:00Z", "store_id": "store-02", "sku": "SKU-1002", "quantity": 1, "price": "249.50", "currency": "USD"}
+{"event_id": "evt-004", "event_time": "2026-12-01T11:30:00Z", "store_id": "store-03", "sku": "SKU-1001", "quantity": 5, "price": "18.75", "currency": "USD"}

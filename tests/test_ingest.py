@@ -1,0 +1,127 @@
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from alt_data.ingest import IngestResult, ingest, main
+
+SAMPLE_FILE = Path(__file__).parents[1] / "data" / "sample_retail_events.jsonl"
+
+
+def event_line(**changes: object) -> str:
+    event: dict[str, object] = {
+        "event_id": "evt-001",
+        "event_time": "2026-12-01T09:15:00Z",
+        "store_id": "store-01",
+        "sku": "SKU-1001",
+        "quantity": 2,
+        "price": "19.99",
+        "currency": "USD",
+    }
+    return json.dumps({**event, **changes})
+
+
+def write_source(tmp_path: Path, *lines: str) -> Path:
+    source = tmp_path / "events.jsonl"
+    source.write_text("\n".join(lines), encoding="utf-8")
+    return source
+
+
+def fetch_all(database: Path, query: str) -> list[tuple[object, ...]]:
+    with duckdb.connect(str(database), read_only=True) as connection:
+        return connection.execute(query).fetchall()
+
+
+def test_sample_file_loads_exactly_and_can_be_reloaded(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+
+    assert ingest(SAMPLE_FILE, database) == IngestResult(4, 1, [])
+    assert ingest(SAMPLE_FILE, database) == IngestResult(0, 5, [])
+
+    total = fetch_all(database, "SELECT SUM(price * quantity) FROM retail_events")
+    assert total == [(Decimal("383.53"),)]
+
+
+def test_stored_values_match_the_source(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    # 10:15 at +01:00 is 09:15 UTC.
+    source = write_source(tmp_path, event_line(event_time="2026-12-01T10:15:00+01:00"))
+    ingest(source, database)
+
+    rows = fetch_all(
+        database,
+        """
+        SELECT event_id, event_time = TIMESTAMPTZ '2026-12-01 09:15:00+00',
+               store_id, sku, quantity, price, currency
+        FROM retail_events
+        """,
+    )
+    expected = ("evt-001", True, "store-01", "SKU-1001", 2, Decimal("19.99"), "USD")
+    assert rows == [expected]
+
+
+def test_conflicting_duplicate_keeps_the_first_row(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    source = write_source(tmp_path, event_line(), event_line(price="5.00"))
+
+    assert ingest(source, database) == IngestResult(1, 1, [])
+    assert fetch_all(database, "SELECT price FROM retail_events") == [
+        (Decimal("19.99"),)
+    ]
+
+
+def test_bad_rows_are_reported_and_good_rows_are_kept(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    source = write_source(
+        tmp_path,
+        event_line(event_id="good-1"),
+        "{not json",
+        "",
+        event_line(event_id="bad-price", price=19.99),
+        '{"event_id": "missing-fields"}',
+        event_line(event_id="good-2"),
+    )
+
+    result = ingest(source, database)
+
+    assert (result.inserted, result.duplicates) == (2, 0)
+    assert len(result.bad_rows) == 3
+    assert result.bad_rows[0].startswith("line 2: Invalid JSON")
+    assert result.bad_rows[1].startswith("line 4: price: ")
+    assert result.bad_rows[2].startswith("line 5: event_time: Field required")
+    ids = fetch_all(database, "SELECT event_id FROM retail_events ORDER BY event_id")
+    assert ids == [("good-1",), ("good-2",)]
+
+
+def test_empty_file_creates_an_empty_table(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    assert ingest(write_source(tmp_path), database) == IngestResult(0, 0, [])
+    assert fetch_all(database, "SELECT * FROM retail_events") == []
+
+
+def test_missing_source_does_not_create_a_database(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    with pytest.raises(FileNotFoundError):
+        ingest(tmp_path / "missing.jsonl", database)
+    assert not database.exists()
+
+
+def test_unexpected_error_rolls_back_the_whole_load(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    # The model accepts this quantity, but it does not fit in BIGINT.
+    too_big = event_line(event_id="evt-002", quantity=10**30)
+    source = write_source(tmp_path, event_line(), too_big)
+
+    with pytest.raises(duckdb.Error):
+        ingest(source, database)
+    assert fetch_all(database, "SELECT * FROM retail_events") == []
+
+
+@pytest.mark.parametrize(("price", "exit_code"), [("19.99", 0), (19.99, 1)])
+def test_exit_code_reports_bad_rows(
+    tmp_path: Path, price: object, exit_code: int
+) -> None:
+    source = write_source(tmp_path, event_line(price=price))
+    assert main([str(source), str(tmp_path / "retail.duckdb")]) == exit_code
