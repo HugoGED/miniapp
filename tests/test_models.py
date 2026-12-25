@@ -74,7 +74,12 @@ def test_json_number_price_is_rejected() -> None:
         RetailEvent.model_validate_json(unquoted)
 
 
-@pytest.mark.parametrize("quantity", [0, -1, "2", 1.5, True])
+def test_largest_quantity_is_accepted() -> None:
+    event = RetailEvent.model_validate({**VALID_EVENT, "quantity": 1_000_000})
+    assert event.quantity == 1_000_000
+
+
+@pytest.mark.parametrize("quantity", [0, -1, 1_000_001, "2", 1.5, True])
 def test_bad_quantity_is_rejected(quantity: object) -> None:
     assert_rejected("quantity", quantity)
 

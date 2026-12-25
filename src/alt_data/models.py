@@ -10,7 +10,7 @@ class RetailEvent(BaseModel):
     event_time: AwareDatetime
     store_id: str = Field(min_length=1)
     sku: str = Field(min_length=1)
-    quantity: int = Field(strict=True, gt=0)
+    quantity: int = Field(strict=True, gt=0, le=1_000_000)
     price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     currency: str = Field(pattern=r"^[A-Z]{3}$")
 

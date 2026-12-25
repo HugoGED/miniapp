@@ -5,7 +5,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from alt_data.ingest import IngestResult, ingest, main
+from alt_data.ingest import CREATE_TABLE, IngestResult, ingest, main
 
 SAMPLE_FILE = Path(__file__).parents[1] / "data" / "sample_retail_events.jsonl"
 
@@ -95,6 +95,22 @@ def test_bad_rows_are_reported_and_good_rows_are_kept(tmp_path: Path) -> None:
     assert ids == [("good-1",), ("good-2",)]
 
 
+def test_huge_quantity_is_a_bad_row_and_does_not_stop_the_load(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    source = write_source(
+        tmp_path,
+        event_line(event_id="huge", quantity=10**30),
+        event_line(event_id="good"),
+    )
+
+    result = ingest(source, database)
+
+    assert result.inserted == 1
+    assert len(result.bad_rows) == 1
+    assert result.bad_rows[0].startswith("line 1: quantity: ")
+    assert fetch_all(database, "SELECT event_id FROM retail_events") == [("good",)]
+
+
 def test_empty_file_creates_an_empty_table(tmp_path: Path) -> None:
     database = tmp_path / "retail.duckdb"
     assert ingest(write_source(tmp_path), database) == IngestResult(0, 0, [])
@@ -110,11 +126,18 @@ def test_missing_source_does_not_create_a_database(tmp_path: Path) -> None:
 
 def test_unexpected_error_rolls_back_the_whole_load(tmp_path: Path) -> None:
     database = tmp_path / "retail.duckdb"
-    # The model accepts this quantity, but it does not fit in BIGINT.
-    too_big = event_line(event_id="evt-002", quantity=10**30)
-    source = write_source(tmp_path, event_line(), too_big)
+    # A stricter existing table makes the second insert fail inside DuckDB.
+    strict_table = CREATE_TABLE.replace(
+        "quantity   BIGINT NOT NULL", "quantity BIGINT CHECK (quantity < 10)"
+    )
+    assert strict_table != CREATE_TABLE
+    with duckdb.connect(str(database)) as connection:
+        connection.execute(strict_table)
+    source = write_source(
+        tmp_path, event_line(), event_line(event_id="evt-002", quantity=10)
+    )
 
-    with pytest.raises(duckdb.Error):
+    with pytest.raises(duckdb.ConstraintException):
         ingest(source, database)
     assert fetch_all(database, "SELECT * FROM retail_events") == []
 
