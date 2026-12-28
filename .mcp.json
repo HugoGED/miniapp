@@ -3,6 +3,10 @@
     "retail-db": {
       "command": ".venv/Scripts/python.exe",
       "args": ["-m", "alt_data.mcp_server", "data/retail.duckdb"]
+    },
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp"
     }
   }
 }
