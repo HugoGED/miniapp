@@ -22,6 +22,9 @@ python -m alt_data.query data/retail.duckdb summary
 python -m alt_data.query data/retail.duckdb events --store store-01
 ```
 
+A repeated `event_id` is never stored twice: the first row is kept. Exact repeats
+are counted as duplicates; repeats with different data are listed as conflicts.
+
 ## Ask Claude about the data
 
 `.mcp.json` registers `retail-db`, a read-only MCP server with two tools:

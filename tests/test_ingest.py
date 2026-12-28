@@ -10,6 +10,10 @@ from alt_data.ingest import CREATE_TABLE, IngestResult, ingest, main
 SAMPLE_FILE = Path(__file__).parents[1] / "data" / "sample_retail_events.jsonl"
 
 
+# event_time is cast to text because fetching TIMESTAMPTZ requires pytz.
+STORED_ROWS = "SELECT * REPLACE (event_time::VARCHAR AS event_time) FROM retail_events"
+
+
 def event_line(**changes: object) -> str:
     event: dict[str, object] = {
         "event_id": "evt-001",
@@ -37,8 +41,8 @@ def fetch_all(database: Path, query: str) -> list[tuple[object, ...]]:
 def test_sample_file_loads_exactly_and_can_be_reloaded(tmp_path: Path) -> None:
     database = tmp_path / "retail.duckdb"
 
-    assert ingest(SAMPLE_FILE, database) == IngestResult(12, 1, [])
-    assert ingest(SAMPLE_FILE, database) == IngestResult(0, 13, [])
+    assert ingest(SAMPLE_FILE, database) == IngestResult(12, 1, [], [])
+    assert ingest(SAMPLE_FILE, database) == IngestResult(0, 13, [], [])
 
     total = fetch_all(database, "SELECT SUM(price * quantity) FROM retail_events")
     assert total == [(Decimal("863.29"),)]
@@ -62,14 +66,58 @@ def test_stored_values_match_the_source(tmp_path: Path) -> None:
     assert rows == [expected]
 
 
-def test_conflicting_duplicate_keeps_the_first_row(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"event_time": "2026-12-01T09:16:00Z"},
+        {"store_id": "store-02"},
+        {"sku": "SKU-1002"},
+        {"quantity": 3},
+        {"price": "5.00"},
+        {"currency": "EUR"},
+    ],
+)
+def test_conflicting_duplicate_is_reported_and_keeps_the_first_row(
+    tmp_path: Path, changes: dict[str, object]
+) -> None:
     database = tmp_path / "retail.duckdb"
-    source = write_source(tmp_path, event_line(), event_line(price="5.00"))
+    ingest(write_source(tmp_path, event_line()), database)
+    before = fetch_all(database, STORED_ROWS)
 
-    assert ingest(source, database) == IngestResult(1, 1, [])
-    assert fetch_all(database, "SELECT price FROM retail_events") == [
-        (Decimal("19.99"),)
-    ]
+    # The first row was stored by an earlier load.
+    result = ingest(write_source(tmp_path, "", event_line(**changes)), database)
+
+    conflict = "line 2: event_id 'evt-001' is already stored with different data"
+    assert result == IngestResult(0, 0, [conflict], [])
+    assert fetch_all(database, STORED_ROWS) == before
+
+
+def test_conflict_within_one_file_is_reported(tmp_path: Path) -> None:
+    source = write_source(
+        tmp_path, event_line(), event_line(), event_line(price="5.00")
+    )
+    result = ingest(source, tmp_path / "retail.duckdb")
+
+    assert (result.inserted, result.duplicates) == (1, 1)
+    assert [conflict.split(":")[0] for conflict in result.conflicts] == ["line 3"]
+
+
+def test_same_values_written_differently_are_not_a_conflict(tmp_path: Path) -> None:
+    source = write_source(
+        tmp_path,
+        event_line(price="19.90"),
+        event_line(price="19.9", event_time="2026-12-01T10:15:00+01:00"),
+    )
+    result = ingest(source, tmp_path / "retail.duckdb")
+    assert result == IngestResult(1, 1, [], [])
+
+
+def test_price_in_scientific_notation_is_stored_exactly(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    source = write_source(tmp_path, event_line(price="1E+2"), event_line(price="100"))
+
+    assert ingest(source, database) == IngestResult(1, 1, [], [])
+    assert fetch_all(database, "SELECT price FROM retail_events") == [(Decimal(100),)]
 
 
 def test_bad_rows_are_reported_and_good_rows_are_kept(tmp_path: Path) -> None:
@@ -113,7 +161,7 @@ def test_huge_quantity_is_a_bad_row_and_does_not_stop_the_load(tmp_path: Path) -
 
 def test_empty_file_creates_an_empty_table(tmp_path: Path) -> None:
     database = tmp_path / "retail.duckdb"
-    assert ingest(write_source(tmp_path), database) == IngestResult(0, 0, [])
+    assert ingest(write_source(tmp_path), database) == IngestResult(0, 0, [], [])
     assert fetch_all(database, "SELECT * FROM retail_events") == []
 
 
@@ -148,3 +196,17 @@ def test_exit_code_reports_bad_rows(
 ) -> None:
     source = write_source(tmp_path, event_line(price=price))
     assert main([str(source), str(tmp_path / "retail.duckdb")]) == exit_code
+
+
+def test_conflicts_are_printed_and_do_not_fail_the_load(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = write_source(tmp_path, event_line(), event_line(price="5.00"))
+
+    assert main([str(source), str(tmp_path / "retail.duckdb")]) == 0
+
+    output = capsys.readouterr()
+    assert output.out == "inserted: 1, duplicates: 0, conflicts: 1, bad rows: 0\n"
+    assert output.err == (
+        "line 2: event_id 'evt-001' is already stored with different data\n"
+    )

@@ -2,6 +2,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -30,11 +31,21 @@ ON CONFLICT (event_id) DO NOTHING
 RETURNING event_id
 """
 
+# Takes the same values as INSERT_EVENT. DuckDB compares them, so 19.9 equals
+# 19.90 and the same moment in another time zone is equal.
+FIND_SAME_EVENT = """
+SELECT 1
+FROM retail_events
+WHERE event_id = ? AND event_time = ? AND store_id = ? AND sku = ?
+  AND quantity = ? AND price = ? AND currency = ?
+"""
+
 
 @dataclass(frozen=True)
 class IngestResult:
     inserted: int
     duplicates: int
+    conflicts: list[str]
     bad_rows: list[str]
 
 
@@ -48,6 +59,7 @@ def describe(error: ValidationError) -> str:
 def ingest(source: Path, database: Path) -> IngestResult:
     inserted = 0
     duplicates = 0
+    conflicts: list[str] = []
     bad_rows: list[str] = []
 
     # Open the source first so a missing file does not leave an empty database.
@@ -66,25 +78,28 @@ def ingest(source: Path, database: Path) -> IngestResult:
             except ValidationError as error:
                 bad_rows.append(f"line {number}: {describe(error)}")
                 continue
-            row = connection.execute(
-                INSERT_EVENT,
-                [
-                    event.event_id,
-                    event.event_time,
-                    event.store_id,
-                    event.sku,
-                    event.quantity,
-                    event.price,
-                    event.currency,
-                ],
-            ).fetchone()
-            if row is None:
+            values = [
+                event.event_id,
+                event.event_time,
+                event.store_id,
+                event.sku,
+                event.quantity,
+                # DuckDB would store Decimal("1E+2") as 1.00, so write out the cents.
+                event.price.quantize(Decimal("0.01")),
+                event.currency,
+            ]
+            if connection.execute(INSERT_EVENT, values).fetchone():
+                inserted += 1
+            elif connection.execute(FIND_SAME_EVENT, values).fetchone():
                 duplicates += 1
             else:
-                inserted += 1
+                conflicts.append(
+                    f"line {number}: event_id {event.event_id!r} "
+                    "is already stored with different data"
+                )
         connection.commit()
 
-    return IngestResult(inserted, duplicates, bad_rows)
+    return IngestResult(inserted, duplicates, conflicts, bad_rows)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -96,10 +111,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     result = ingest(args.source, args.database)
     print(
         f"inserted: {result.inserted}, duplicates: {result.duplicates}, "
-        f"bad rows: {len(result.bad_rows)}"
+        f"conflicts: {len(result.conflicts)}, bad rows: {len(result.bad_rows)}"
     )
-    for bad_row in result.bad_rows:
-        print(bad_row, file=sys.stderr)
+    for message in result.conflicts + result.bad_rows:
+        print(message, file=sys.stderr)
     return 1 if result.bad_rows else 0
 
 
