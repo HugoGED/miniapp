@@ -32,7 +32,8 @@ def assert_rejected(field: str, value: object) -> None:
 
 def test_sample_rows_all_validate_including_the_duplicate() -> None:
     ids = [event.event_id for event in load_sample()]
-    assert ids == ["evt-001", "evt-002", "evt-003", "evt-002", "evt-004"]
+    first_ids = ["evt-001", "evt-002", "evt-003", "evt-002", "evt-004"]
+    assert ids == first_ids + [f"evt-{number:03}" for number in range(5, 13)]
 
 
 def test_line_total_is_exact() -> None:

@@ -37,11 +37,11 @@ def fetch_all(database: Path, query: str) -> list[tuple[object, ...]]:
 def test_sample_file_loads_exactly_and_can_be_reloaded(tmp_path: Path) -> None:
     database = tmp_path / "retail.duckdb"
 
-    assert ingest(SAMPLE_FILE, database) == IngestResult(4, 1, [])
-    assert ingest(SAMPLE_FILE, database) == IngestResult(0, 5, [])
+    assert ingest(SAMPLE_FILE, database) == IngestResult(12, 1, [])
+    assert ingest(SAMPLE_FILE, database) == IngestResult(0, 13, [])
 
     total = fetch_all(database, "SELECT SUM(price * quantity) FROM retail_events")
-    assert total == [(Decimal("383.53"),)]
+    assert total == [(Decimal("863.29"),)]
 
 
 def test_stored_values_match_the_source(tmp_path: Path) -> None:

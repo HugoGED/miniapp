@@ -35,9 +35,9 @@ def test_sample_summary(tmp_path: Path) -> None:
     database = tmp_path / "retail.duckdb"
     ingest(SAMPLE_FILE, database)
     assert summarize_by_store(database) == [
-        StoreSummary("store-01", "USD", 2, 5, Decimal("40.28")),
-        StoreSummary("store-02", "USD", 1, 1, Decimal("249.50")),
-        StoreSummary("store-03", "USD", 1, 5, Decimal("93.75")),
+        StoreSummary("store-01", "USD", 5, 15, Decimal("374.05")),
+        StoreSummary("store-02", "USD", 4, 14, Decimal("362.19")),
+        StoreSummary("store-03", "USD", 3, 23, Decimal("127.05")),
     ]
 
 

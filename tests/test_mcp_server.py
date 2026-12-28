@@ -98,7 +98,7 @@ async def test_only_a_single_select_is_allowed(database: Path, sql: str) -> None
     assert "exactly one SELECT" in await error_text(database, sql)
     with duckdb.connect(str(database), read_only=True) as connection:
         rows = connection.execute("SELECT COUNT(*) FROM retail_events").fetchall()
-    assert rows == [(4,)]
+    assert rows == [(12,)]
 
 
 async def test_a_select_cannot_read_other_files(database: Path, tmp_path: Path) -> None:
@@ -125,4 +125,4 @@ async def test_missing_database_is_an_error_and_is_not_created(tmp_path: Path) -
 async def test_loader_can_write_between_calls(database: Path, tmp_path: Path) -> None:
     async with Client(create_server(database), raise_exceptions=True) as client:
         await client.call_tool("run_query", {"sql": "SELECT 1"})
-        assert ingest(SAMPLE_FILE, database).duplicates == 5
+        assert ingest(SAMPLE_FILE, database).duplicates == 13
