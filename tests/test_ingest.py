@@ -112,6 +112,14 @@ def test_same_values_written_differently_are_not_a_conflict(tmp_path: Path) -> N
     assert result == IngestResult(1, 1, [], [])
 
 
+def test_price_in_scientific_notation_is_stored_exactly(tmp_path: Path) -> None:
+    database = tmp_path / "retail.duckdb"
+    source = write_source(tmp_path, event_line(price="1E+2"), event_line(price="100"))
+
+    assert ingest(source, database) == IngestResult(1, 1, [], [])
+    assert fetch_all(database, "SELECT price FROM retail_events") == [(Decimal(100),)]
+
+
 def test_bad_rows_are_reported_and_good_rows_are_kept(tmp_path: Path) -> None:
     database = tmp_path / "retail.duckdb"
     source = write_source(

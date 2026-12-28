@@ -2,6 +2,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -83,7 +84,8 @@ def ingest(source: Path, database: Path) -> IngestResult:
                 event.store_id,
                 event.sku,
                 event.quantity,
-                event.price,
+                # DuckDB would store Decimal("1E+2") as 1.00, so write out the cents.
+                event.price.quantize(Decimal("0.01")),
                 event.currency,
             ]
             if connection.execute(INSERT_EVENT, values).fetchone():
